@@ -2,5 +2,5 @@
 	"title": "笔记与实验记录",
 	"collapsible": true,
 	"defaultOpen": false,
-	"pages": ["links", "evidence", "tables", "experiment-log"]
+	"pages": ["links", "syntax", "evidence", "tables", "experiment-log"]
 }

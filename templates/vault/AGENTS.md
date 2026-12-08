@@ -1,5 +1,5 @@
 ---
-version: 6
+version: 7
 ---
 
 # AGENTS.md
@@ -56,6 +56,7 @@ For a paper folder, use the richest available source in this order:
 - Math (KaTeX): inline `$…$`, display `$$…$$` on their own lines; prefer `$`/`$$`
   over `\(...\)` / bare TeX in prose; escape a literal dollar as `\$`.
   - DO NOT USE custom `\b`-prefixed macros (e.g., `\bx`, `\bmu`); Use standard `\boldsymbol{...}` / `\mathbf{...}` instead.
+  - Which Markdown, HTML, and KaTeX the note editor keeps: skill **`note-markdown`**.
 - Structured vault/catalog changes (import, move, download, parse, layout, marks,
   tags): use the `agentero` CLI with `--json` and **vault-relative paths**.
   Exact flags: skill **`agentero-cli`** (`$agentero-cli` / `/agentero-cli` /
