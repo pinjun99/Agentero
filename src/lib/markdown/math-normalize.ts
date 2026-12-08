@@ -158,13 +158,44 @@ function collectNewcommands(source: string): {
 /** Entities the old MDX mask wrote into formula text (#1360). */
 const MATH_ENTITY = /&#123;|&#125;|&lt;|&gt;|&amp;/;
 
-function unescapeMathEntities(value: string): string {
-	return value
-		.replaceAll("&#123;", "{")
-		.replaceAll("&#125;", "}")
-		.replaceAll("&lt;", "<")
-		.replaceAll("&gt;", ">")
-		.replaceAll("&amp;", "&");
+function decodeBraces(value: string): string {
+	return value.replaceAll("&#123;", "{").replaceAll("&#125;", "}");
+}
+
+function decodeLtGt(value: string): string {
+	return value.replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+}
+
+function decodeAmp(value: string): string {
+	return value.replaceAll("&amp;", "&");
+}
+
+/**
+ * Smallest decode that makes the formula parse. Brace and comparison entities
+ * are the mask damage; `&amp;` stays unless the formula still fails without it,
+ * so an intentional `\&amp;` is not rewritten to `\&`.
+ */
+const ENTITY_REPAIRS: Array<(value: string) => string> = [
+	decodeBraces,
+	decodeLtGt,
+	(value) => decodeLtGt(decodeBraces(value)),
+	decodeAmp,
+	(value) => decodeAmp(decodeBraces(value)),
+	(value) => decodeAmp(decodeLtGt(value)),
+	(value) => decodeAmp(decodeLtGt(decodeBraces(value))),
+];
+
+function repairMathSlice(slice: string): string | null {
+	const current = mathInner(slice);
+	if (!current || katexAccepts(current.tex, current.display)) return null;
+	for (const repair of ENTITY_REPAIRS) {
+		const next = repair(slice);
+		if (next === slice) continue;
+		const fixed = mathInner(next);
+		if (!fixed || fixed.tex === current.tex) continue;
+		if (katexAccepts(fixed.tex, fixed.display)) return next;
+	}
+	return null;
 }
 
 function katexAccepts(tex: string, display: boolean): boolean {
@@ -195,9 +226,9 @@ function mathInner(slice: string): { tex: string; display: boolean } | null {
 }
 
 /**
- * Undo `&#123;` / `&lt;` / `&amp;` inside math the parser found, and only when
- * KaTeX rejects the current TeX and accepts the unescaped TeX. A formula that
- * already renders is left byte-for-byte alone.
+ * Undo mask entities inside math the parser found, and only when KaTeX rejects
+ * the current TeX. Each attempt decodes only the entities that repair needs.
+ * A formula that already renders is left byte-for-byte alone.
  */
 export function repairBrokenMathEntities(source: string): string {
 	if (!source || !MATH_ENTITY.test(source)) return source;
@@ -210,12 +241,8 @@ export function repairBrokenMathEntities(source: string): string {
 	for (const range of [...mathRanges].reverse()) {
 		const slice = out.slice(range.start, range.end);
 		if (!MATH_ENTITY.test(slice)) continue;
-		const current = mathInner(slice);
-		const fixedSlice = unescapeMathEntities(slice);
-		const fixed = mathInner(fixedSlice);
-		if (!current || !fixed || fixed.tex === current.tex) continue;
-		if (katexAccepts(current.tex, current.display)) continue;
-		if (!katexAccepts(fixed.tex, fixed.display)) continue;
+		const fixedSlice = repairMathSlice(slice);
+		if (!fixedSlice) continue;
 		out = `${out.slice(0, range.start)}${fixedSlice}${out.slice(range.end)}`;
 	}
 	return out;
