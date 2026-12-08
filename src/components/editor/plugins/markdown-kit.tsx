@@ -19,6 +19,7 @@ import { readImageAlt } from "@/lib/markdown/image";
 import { imageGroupRules } from "@/lib/markdown/image-group";
 import { MARKDOWN_REMARK_PLUGINS } from "@/lib/markdown/remark-plugins";
 import {
+	noteMarkdownStringifyOptions,
 	paragraphMarkdownRule,
 	texDelimiterMarkdownRules,
 } from "@/lib/markdown/serialize";
@@ -96,6 +97,7 @@ export const MarkdownKit = [
 		options: {
 			plainMarks: [KEYS.suggestion, KEYS.comment],
 			remarkPlugins: MARKDOWN_REMARK_PLUGINS,
+			remarkStringifyOptions: noteMarkdownStringifyOptions,
 			rules: {
 				p: paragraphMarkdownRule,
 				...texDelimiterMarkdownRules,

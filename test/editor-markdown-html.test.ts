@@ -1,5 +1,5 @@
 import wikiLink from "@flowershow/remark-wiki-link";
-import { MarkdownPlugin, remarkMdx } from "@platejs/markdown";
+import { MarkdownPlugin } from "@platejs/markdown";
 import { createSlateEditor, createSlatePlugin, KEYS } from "platejs";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -12,6 +12,7 @@ import {
 	HTML_BLOCK_KEY,
 	htmlRules,
 	remarkPreserveHtml,
+	remarkWhitelistHtml,
 } from "@/lib/markdown/html";
 import {
 	remarkWikiLinkLiteralPaths,
@@ -37,8 +38,8 @@ const TestMarkdownPlugin = MarkdownPlugin.configure({
 			remarkGfm,
 			[wikiLink, { aliasDivider: "|" }],
 			remarkWikiLinkLiteralPaths,
-			remarkMdx,
 			remarkObsidianCallout,
+			remarkWhitelistHtml,
 			remarkPreserveHtml,
 		],
 		rules: { ...wikiLinkRules, ...obsidianCalloutRules, ...htmlRules },

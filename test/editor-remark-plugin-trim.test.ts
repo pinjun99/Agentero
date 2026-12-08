@@ -3,31 +3,26 @@ import remarkMath from "remark-math";
 import { describe, expect, it } from "vitest";
 import { remarkObsidianCallout } from "@/lib/markdown/callout";
 import { remarkColumns } from "@/lib/markdown/columns";
-import { remarkPreserveHtml } from "@/lib/markdown/html";
+import {
+	remarkPreserveHtml,
+	remarkSerializeJsxAsHtml,
+	remarkWhitelistHtml,
+} from "@/lib/markdown/html";
 import { remarkImageGroup } from "@/lib/markdown/image-group";
 import {
 	MARKDOWN_REMARK_PLUGINS,
-	markdownNeedsMdx,
 	selectMarkdownRemarkPluginsForDeserialize,
 } from "@/lib/markdown/remark-plugins";
 
 const list = (source: string) =>
 	selectMarkdownRemarkPluginsForDeserialize(source);
 
-describe("markdownNeedsMdx", () => {
-	it("detects supported HTML tags", () => {
-		expect(markdownNeedsMdx("<div>hi</div>")).toBe(true);
-		expect(markdownNeedsMdx("</p>")).toBe(true);
-		expect(markdownNeedsMdx("plain note")).toBe(false);
-		expect(markdownNeedsMdx("a &lt; b")).toBe(false);
-	});
-});
-
 describe("selectMarkdownRemarkPluginsForDeserialize", () => {
 	it("trims heavy plugins on a plain note", () => {
 		const selected = list("hello\n\nworld");
 		expect(selected).not.toContain(remarkMath);
 		expect(selected).not.toContain(remarkMdx);
+		expect(selected).not.toContain(remarkWhitelistHtml);
 		expect(selected).not.toContain(remarkObsidianCallout);
 		expect(selected).not.toContain(remarkImageGroup);
 		expect(selected).not.toContain(remarkColumns);
@@ -38,7 +33,8 @@ describe("selectMarkdownRemarkPluginsForDeserialize", () => {
 
 	it("keeps each plugin only when its syntax is present", () => {
 		expect(list("a $x$ b")).toContain(remarkMath);
-		expect(list("<div>hi</div>")).toContain(remarkMdx);
+		expect(list("<div>hi</div>")).toContain(remarkWhitelistHtml);
+		expect(list("<div>hi</div>")).not.toContain(remarkMdx);
 		expect(list("> [!note] hi")).toContain(remarkObsidianCallout);
 		expect(list("![a](./a.png)")).toContain(remarkImageGroup);
 		expect(list(":::columns\n")).toContain(remarkColumns);
@@ -52,9 +48,17 @@ describe("selectMarkdownRemarkPluginsForDeserialize", () => {
 		const plain = list("just text with commas, no syntax");
 		expect(plain).not.toContain(remarkMdx);
 		expect(plain).not.toContain(remarkMath);
+		expect(plain).not.toContain(remarkWhitelistHtml);
 
 		const rich = list("a $x$ b :smile: <div>c</div>");
-		expect(rich).toContain(remarkMdx);
+		expect(rich).not.toContain(remarkMdx);
+		expect(rich).toContain(remarkWhitelistHtml);
 		expect(rich).toContain(remarkMath);
+	});
+
+	it("never puts remarkMdx on the note pipeline", () => {
+		expect(MARKDOWN_REMARK_PLUGINS).not.toContain(remarkMdx);
+		expect(MARKDOWN_REMARK_PLUGINS).toContain(remarkWhitelistHtml);
+		expect(MARKDOWN_REMARK_PLUGINS).toContain(remarkSerializeJsxAsHtml);
 	});
 });

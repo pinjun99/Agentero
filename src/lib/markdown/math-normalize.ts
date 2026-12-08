@@ -1,3 +1,6 @@
+import katex from "katex";
+import { markdownLiteralRanges } from "@/lib/markdown/literal-ranges";
+
 /**
  * Normalize common LaTeX shapes in agent/markdown text so Streamdown + KaTeX
  * (remark-math) can render them.
@@ -152,16 +155,85 @@ function collectNewcommands(source: string): {
 	return { text: out + source.slice(last), defs };
 }
 
+/** Entities the old MDX mask wrote into formula text (#1360). */
+const MATH_ENTITY = /&#123;|&#125;|&lt;|&gt;|&amp;/;
+
+function unescapeMathEntities(value: string): string {
+	return value
+		.replaceAll("&#123;", "{")
+		.replaceAll("&#125;", "}")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&amp;", "&");
+}
+
+function katexAccepts(tex: string, display: boolean): boolean {
+	try {
+		katex.renderToString(tex, { throwOnError: true, displayMode: display });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Inner TeX of a parser math slice, without the `$` / `$$` delimiters. */
+function mathInner(slice: string): { tex: string; display: boolean } | null {
+	const display = slice.includes("$$");
+	const delim = display ? "$$" : "$";
+	const start = slice.indexOf(delim);
+	const end = slice.lastIndexOf(delim);
+	if (start < 0 || end <= start) return null;
+	let tex = slice.slice(start + delim.length, end);
+	if (display) {
+		tex = tex
+			.split("\n")
+			.map((line) => line.replace(/^\s*(?:>\s?)*/, ""))
+			.join("\n")
+			.trim();
+	}
+	return { tex, display };
+}
+
+/**
+ * Undo `&#123;` / `&lt;` / `&amp;` inside math the parser found, and only when
+ * KaTeX rejects the current TeX and accepts the unescaped TeX. A formula that
+ * already renders is left byte-for-byte alone.
+ */
+export function repairBrokenMathEntities(source: string): string {
+	if (!source || !MATH_ENTITY.test(source)) return source;
+	const ranges = markdownLiteralRanges(source);
+	if (!ranges) return source;
+	let out = source;
+	const mathRanges = ranges.filter(
+		(range) => range.kind === "math" || range.kind === "inlineMath",
+	);
+	for (const range of [...mathRanges].reverse()) {
+		const slice = out.slice(range.start, range.end);
+		if (!MATH_ENTITY.test(slice)) continue;
+		const current = mathInner(slice);
+		const fixedSlice = unescapeMathEntities(slice);
+		const fixed = mathInner(fixedSlice);
+		if (!current || !fixed || fixed.tex === current.tex) continue;
+		if (katexAccepts(current.tex, current.display)) continue;
+		if (!katexAccepts(fixed.tex, fixed.display)) continue;
+		out = `${out.slice(0, range.start)}${fixedSlice}${out.slice(range.end)}`;
+	}
+	return out;
+}
+
 /**
  * Older pipelines let bare `$$…$$` blocks run through the HTML→Markdown
  * converter, which markdown-escapes them (`\cmd` → `\\cmd`, `[` → `\[`).
  * Doubled backslashes before a letter mark such regions; unescape them.
+ * Entity damage from the MDX mask (#1360) is repaired in the same pass,
+ * gated on a KaTeX round-trip so ordinary text is not rewritten.
  */
 function repairEscapedMath(source: string): string {
-	return source.replace(MATH_REGION, (region) => {
+	const slashes = source.replace(MATH_REGION, (region) => {
 		if (!region.startsWith("$$") || !/\\\\[a-zA-Z]/.test(region)) return region;
 		return region.replace(/\\\\/g, "\\").replace(/\\([[\]_{}#&*+!.|-])/g, "$1");
 	});
+	return repairBrokenMathEntities(slashes);
 }
 
 /** MathJax's `\cancel{X}` (and b/xcancel) has no KaTeX core equivalent. */
@@ -298,72 +370,9 @@ export function normalizeMarkdownMath(source: string): string {
 	return rewriteMathRegions(result, defs, numberLabels(result));
 }
 
-/** Opening fence (any info string), quote-prefixed; ` ``` ` or `~~~`. */
-const NOTE_FENCE_OPEN = /^(?:(?: {0,3}>[ \t]?)* {0,3})(`{3,}|~{3,})/;
-/** Closing fence: same character, run length >= the opening one, no info. */
-const NOTE_FENCE_CLOSE = /^(?:(?: {0,3}>[ \t]?)* {0,3})(`{3,}|~{3,})[ \t]*\r?$/;
-/** Inline code span on a single line; the delimiter may be 1+ backticks. */
-const NOTE_INLINE_CODE = /(`+)(.*?)\1/g;
-/**
- * A complete wiki link / embed. Its alias escapes `[` and `]` as `\[` / `\]`,
- * which is also the TeX display delimiter, so the token must stay literal.
- */
-const NOTE_WIKI_LINK = /!?\[\[(?:\\.|[^\]\\\n])+\]\]/g;
-
 /** Existing dollar math plus TeX-delimited math in a note body. */
 const NOTE_MATH =
 	/(?<!\\)\$\$([\s\S]*?)\$\$|(?<!\\)\$(?:\\\$|[^$\n])+\$|(?<!\\)\\\[([\s\S]*?)\\\]|(?<!\\)\\\(([\s\S]*?)\\\)/g;
-
-type NoteRange = { start: number; end: number };
-
-/**
- * Offsets of literal regions: fenced code (``` / `~~~`, quote-prefixed,
- * closed or running to end), inline code spans, and complete wiki links.
- * Delimiter rewrites must never touch these; rewrite matches are dropped when
- * they overlap a range.
- *
- * The closing fence may be longer than the opening run (valid CommonMark) and
- * may be indented like the opening one.
- */
-function noteLiteralRanges(source: string): NoteRange[] {
-	const ranges: NoteRange[] = [];
-	let offset = 0;
-	let fence: { character: string; length: number } | null = null;
-	for (const line of source.split("\n")) {
-		const lineStart = offset;
-		const lineEnd = offset + line.length;
-		offset = lineEnd + 1;
-		if (fence) {
-			const close = NOTE_FENCE_CLOSE.exec(line);
-			if (
-				close?.[1] &&
-				close[1][0] === fence.character &&
-				close[1].length >= fence.length
-			) {
-				fence = null;
-			}
-			ranges.push({ start: lineStart, end: lineEnd });
-			continue;
-		}
-		const open = NOTE_FENCE_OPEN.exec(line);
-		if (open?.[1]) {
-			fence = { character: open[1][0], length: open[1].length };
-			ranges.push({ start: lineStart, end: lineEnd });
-			continue;
-		}
-		const spans = [
-			...line.matchAll(NOTE_INLINE_CODE),
-			...line.matchAll(NOTE_WIKI_LINK),
-		]
-			.map((match) => {
-				const start = lineStart + (match.index ?? 0);
-				return { start, end: start + match[0].length };
-			})
-			.sort((a, b) => a.start - b.start);
-		ranges.push(...spans);
-	}
-	return ranges;
-}
 
 /** Delimiter a note formula was written with; kept so a save can restore it. */
 export type TexDelimiter = "bracket" | "paren";
@@ -448,7 +457,16 @@ function markFenceFirstLine(fence: string, marker: string): string {
  */
 export function normalizeNoteMarkdownMath(source: string): string {
 	if (!source?.includes("\\") && !source.includes("$$")) return source;
-	const literal = noteLiteralRanges(source);
+	const parsed = markdownLiteralRanges(source);
+	// Parser failure: leave the note untouched rather than rewrite inside code.
+	if (!parsed) return source;
+	const literal = parsed.filter(
+		(range) =>
+			range.kind === "code" ||
+			range.kind === "inlineCode" ||
+			range.kind === "html" ||
+			range.kind === "wiki",
+	);
 	let literalIndex = 0;
 	return source.replace(
 		NOTE_MATH,

@@ -96,6 +96,19 @@ export const texDelimiterMarkdownRules = {
 	},
 } as unknown as MdRules;
 
+/**
+ * mdast-util-to-markdown's defaults, written down so a save does not depend on
+ * them staying implicit: thematic breaks use `***`, headings are ATX, and code
+ * blocks are fenced.
+ */
+export const noteMarkdownStringifyOptions = {
+	fences: true,
+	setext: false,
+	rule: "*",
+	ruleRepetition: 3,
+	ruleSpaces: false,
+} as const;
+
 /** Clean Plate's inline caret placeholders while retaining empty paragraphs. */
 export function stripInlinePlaceholders(markdown: string): string {
 	if (!markdown.includes(PLACEHOLDER)) return markdown;

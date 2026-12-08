@@ -4,7 +4,7 @@ import { BlockquotePlugin } from "@platejs/basic-nodes/react";
 import { CodeBlockPlugin, CodeLinePlugin } from "@platejs/code-block/react";
 import { BaseListPlugin } from "@platejs/list";
 import { ListPlugin } from "@platejs/list/react";
-import { MarkdownPlugin, remarkMdx } from "@platejs/markdown";
+import { MarkdownPlugin } from "@platejs/markdown";
 import {
 	createSlateEditor,
 	createSlatePlugin,
@@ -26,6 +26,10 @@ import {
 	remarkObsidianCallout,
 	updateCalloutMetadata,
 } from "@/lib/markdown/callout";
+import {
+	remarkSerializeJsxAsHtml,
+	remarkWhitelistHtml,
+} from "@/lib/markdown/html";
 import {
 	remarkWikiLinkLiteralPaths,
 	wikiLinkRules,
@@ -54,8 +58,9 @@ const TestMarkdownPlugin = MarkdownPlugin.configure({
 			remarkGfm,
 			[wikiLink, { aliasDivider: "|" }],
 			remarkWikiLinkLiteralPaths,
-			remarkMdx,
+			remarkWhitelistHtml,
 			remarkObsidianCallout,
+			remarkSerializeJsxAsHtml,
 		],
 		rules: { ...wikiLinkRules, ...obsidianCalloutRules },
 	},
