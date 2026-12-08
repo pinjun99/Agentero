@@ -119,27 +119,44 @@ function isCollapsibleBlankLine(line: string): boolean {
 }
 
 /**
- * `remark-math` treats a standalone `$$` as a block fence. When its closing
- * fence is missing, the parser puts all following Markdown into the equation
- * node. Escape that opening `$$` so the rest of the note stays Markdown.
- * A math node whose source still ends in `$$` is closed and left alone.
+ * A block-math fence is a line that is only `$$` (blockquote markers allowed).
+ * `the cost $$` is prose, not a close, so it must not satisfy this pattern.
+ *
+ * Fences pair in order, including when the quote prefix differs
+ * (`> $$` … `$$`). Requiring the same prefix would escape the blockquote
+ * opener in `> $$\n> E=mc^2\n$$` and drop a formula the line rule keeps.
+ * Code fences are skipped so a sample `$$` inside them is not a math fence.
  */
+const BLOCK_MATH_FENCE = /^(?: {0,3}>[ \t]?)* {0,3}\$\$[ \t]*\r?$/;
+const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
 function escapeUnclosedBlockMath(source: string): string {
-	const ranges = markdownLiteralRanges(source);
-	if (!ranges) return source;
-	const unclosed = ranges.filter(
-		(range) =>
-			range.kind === "math" &&
-			!/\$\$\s*$/.test(source.slice(range.start, range.end)),
-	);
-	if (unclosed.length === 0) return source;
-	let out = source;
-	for (const range of [...unclosed].reverse()) {
-		const dollar = out.indexOf("$$", range.start);
-		if (dollar < 0 || dollar >= range.end) continue;
-		out = `${out.slice(0, dollar)}\\${out.slice(dollar)}`;
+	const fences: number[] = [];
+	let codeFence: { character: string; length: number } | null = null;
+	let offset = 0;
+
+	for (const line of source.split("\n")) {
+		const codeMatch = line.match(CODE_FENCE);
+		if (codeMatch?.[1]) {
+			const marker = codeMatch[1];
+			if (!codeFence) {
+				codeFence = { character: marker[0], length: marker.length };
+			} else if (
+				marker[0] === codeFence.character &&
+				marker.length >= codeFence.length
+			) {
+				codeFence = null;
+			}
+		} else if (!codeFence && BLOCK_MATH_FENCE.test(line)) {
+			fences.push(offset + line.search(/\$\$/));
+		}
+		offset += line.length + 1;
 	}
-	return out;
+
+	if (fences.length % 2 === 0) return source;
+	const dollarOffset = fences.at(-1);
+	if (dollarOffset === undefined) return source;
+	return `${source.slice(0, dollarOffset)}\\${source.slice(dollarOffset)}`;
 }
 
 export function prepareMarkdownForDeserialize(source: string): string {
