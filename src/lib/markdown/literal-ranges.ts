@@ -2,18 +2,62 @@
  * Literal ranges taken from the markdown parser, not from a line regex.
  *
  * `inlineMath` / `math` / `code` / `inlineCode` / `html` offsets come from
- * `mdast-util-from-markdown` plus the math extension, so they match the tree
- * Plate deserializes. Wiki links are not nodes in that parser; their aliases
- * can contain `\[`, which is also a TeX delimiter, so those spans are scanned
- * separately and treated as literal too.
+ * `mdast-util-from-markdown` with the same GFM, math, and wiki extensions the
+ * note deserializer uses, so a table cell boundary is a cell boundary here too.
+ * Wiki aliases can contain `\[`, which is also a TeX delimiter; those spans are
+ * recorded again from the source and treated as literal.
  */
 
+import wikiLink from "@flowershow/remark-wiki-link";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-math";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { remarkWikiLinkLiteralPaths } from "@/lib/wiki/wikilink-model";
 
-const mathSyntax = math();
-const mathMdast = mathFromMarkdown();
+/**
+ * The note deserializer always enables GFM (tables, strikethrough, footnotes)
+ * and math, and wiki links when the source has `[[`. Range finding has to use
+ * that same syntax: math-only parsing treats `| $a &lt; | b$ |` inside a table
+ * as one formula and rewrites both cells.
+ */
+type SyntaxHost = {
+	data: () => Record<string, unknown[] | undefined>;
+};
+
+type MarkdownSyntax = {
+	extensions: unknown[];
+	mdastExtensions: unknown[];
+};
+
+function attachSyntax(
+	plugins: Array<{
+		plugin: (this: SyntaxHost, ...args: never[]) => void;
+		args?: unknown[];
+	}>,
+): MarkdownSyntax {
+	const data: Record<string, unknown[] | undefined> = {};
+	const host: SyntaxHost = { data: () => data };
+	for (const { plugin, args } of plugins) {
+		plugin.call(host, ...((args ?? []) as never[]));
+	}
+	return {
+		extensions: data.micromarkExtensions ?? [],
+		mdastExtensions: data.fromMarkdownExtensions ?? [],
+	};
+}
+
+const noteSyntax = attachSyntax([
+	{ plugin: remarkMath as (this: SyntaxHost) => void },
+	{ plugin: remarkGfm as (this: SyntaxHost) => void },
+	{
+		plugin: wikiLink as unknown as (
+			this: SyntaxHost,
+			options: { aliasDivider: string },
+		) => void,
+		args: [{ aliasDivider: "|" }],
+	},
+	{ plugin: remarkWikiLinkLiteralPaths as (this: SyntaxHost) => void },
+]);
 
 /** A complete wiki link / embed. Alias escapes are `\[` and `\]`. */
 const WIKI_LINK = /!?\[\[(?:\\.|[^\]\\\n])+\]\]/g;
@@ -71,9 +115,9 @@ function collect(node: ParsedNode, ranges: MarkdownLiteralRange[]): void {
 export function parseNoteMarkdown(source: string): ParsedNode | null {
 	try {
 		return fromMarkdown(source, {
-			extensions: [mathSyntax],
-			mdastExtensions: [mathMdast],
-		}) as ParsedNode;
+			extensions: noteSyntax.extensions,
+			mdastExtensions: noteSyntax.mdastExtensions,
+		} as Parameters<typeof fromMarkdown>[1]) as ParsedNode;
 	} catch {
 		return null;
 	}
